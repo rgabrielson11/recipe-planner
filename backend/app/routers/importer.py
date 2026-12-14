@@ -5,7 +5,7 @@ and add it to the planner's recipe catalog.
 """
 import logging
 import os
-from typing import Optional
+from typing import Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -28,6 +28,11 @@ class GroupIn(BaseModel):
     items: list[str]
 
 
+class StepIn(BaseModel):
+    title: str = ""
+    text: str
+
+
 class SaveIn(BaseModel):
     source_url: str
     name: str
@@ -38,7 +43,7 @@ class SaveIn(BaseModel):
     cook_minutes: Optional[int] = None
     total_minutes: Optional[int] = None
     ingredient_groups: list[GroupIn]
-    instructions: list[str]
+    instructions: list[Union[StepIn, str]]
     replace_slug: Optional[str] = None      # user chose "Replace it with this version"
 
 
@@ -69,7 +74,7 @@ def save(payload: SaveIn, db: Session = Depends(get_db)):
     groups = [{"title": g.title.strip(), "items": [i.strip() for i in g.items if i.strip()]}
               for g in payload.ingredient_groups]
     groups = [g for g in groups if g["items"]]
-    steps = [s.strip() for s in payload.instructions if s.strip()]
+    steps = ri.norm_steps([s if isinstance(s, str) else s.model_dump() for s in payload.instructions])
     if not payload.name.strip():
         raise HTTPException(status_code=422, detail="The recipe needs a name")
     if not groups or not steps:

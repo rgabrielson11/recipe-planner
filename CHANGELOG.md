@@ -1,5 +1,27 @@
 # Recipe Planner — Changelog
 
+## Patch 159: recipe import keeps step and ingredient sections
+
+The importer now keeps a recipe's structure instead of flattening it:
+
+- **Step titles**: labels like "Make the sauce:" or "Bake:" become step
+  titles (in Mealie they show as headings above the step). Works for page
+  layouts, JSON-LD `HowToSection`s, inline "Title: text" steps, and the
+  local-AI fallback.
+- **Tips/notes** ("Tip: …") are folded into the step before instead of
+  being steps of their own; "Step 1:" prefixes are removed; a closing
+  sign-off ("Every bite is bursting…") is dropped.
+- **Saving**: new imports and "Replace it with this version" write the step
+  titles to Mealie (ingredient sections were already kept).
+- **Import page**: the Steps box uses `## Title` lines, like Ingredients.
+- **Printed recipes**: ingredient sections ("For the sauce") and step titles
+  now appear as headings on single-recipe and Print All Recipes printouts.
+- Fix: "Replace it with this version" failed with "Recipe already exists"
+  on a duplicate (Mealie names it "… (1)" and rebuilds the slug from the
+  name); it now keeps the existing name in that case.
+
+---
+
 ## Patch 158: printing works again on iOS
 
 iOS Safari only opens the print dialog during a fresh tap. **Print All

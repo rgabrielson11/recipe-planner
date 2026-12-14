@@ -427,8 +427,8 @@ const RecipeCard=({r,pantryItems,onConfirm,onReject,onRemove,confirmed,rejected,
               try{
                 const d=await get(`/recipes/${r.recipe_id}/print-data`);
                 const title=escapeHtml(d.title);
-                const ings=(d.ingredients||[]).map(i=>`<li style="margin:3px 0">${escapeHtml(i)}</li>`).join('');
-                const steps=(d.instructions||[]).map(s=>`<li style="margin:6px 0">${escapeHtml(s)}</li>`).join('');
+                const ings=secLis(d.ingredients,d.ingredient_titles,escapeHtml,'margin:3px 0');
+                const steps=secLis(d.instructions,d.instruction_titles,escapeHtml,'margin:6px 0');
                 const sourceHref=d.source_url?safeHref(d.source_url):'';
                 const meta=[d.total_time_minutes?`⏱ ${escapeHtml(d.total_time_minutes)} min`:'',d.servings?`🍽 ${escapeHtml(d.servings)}`:'',sourceHref?`<a href="${sourceHref}" style="color:#666">${escapeHtml(d.source_url)}</a>`:''].filter(Boolean).join(' &nbsp;·&nbsp; ');
                 const mealieHref=d.mealie_url?safeHref(d.mealie_url):'';
@@ -1045,8 +1045,8 @@ const PlannerPage=({hid})=>{
             const sections=recipes.map((d,idx)=>{
               const servingsLabel=d._target_servings?`${d._target_servings} servings${d._scale&&d._scale!==1?' (×'+d._scale+')':''}`:d.servings||'';
               const meta=[d.total_time_minutes?`⏱ ${escHtml(d.total_time_minutes)} min`:'',servingsLabel?`🍽 ${escHtml(servingsLabel)}`:'',d.source_url?`<a href="${escHtml(d.source_url)}">${escHtml(d.source_url)}</a>`:''].filter(Boolean).join(' &nbsp;·&nbsp; ');
-              const ings=(d.ingredients||[]).map(i=>`<li>${escHtml(i)}</li>`).join('');
-              const steps=(d.instructions||[]).map(s=>`<li>${escHtml(s)}</li>`).join('');
+              const ings=secLis(d.ingredients,d.ingredient_titles,escHtml,'');
+              const steps=secLis(d.instructions,d.instruction_titles,escHtml,'');
               const breakStyle=idx===0?'':'page-break-before:always;break-before:page;';
               return `<div class="recipe" style="${breakStyle}">
                   <h1>${escHtml(d.title)}</h1>
@@ -2275,8 +2275,8 @@ const SearchResultCard=({r,inPlan,done,adding,searchServings,setSearchServings,a
                   try{
                     const d=await get(`/recipes/${r.recipe_id}/print-data`);
                     const title=escapeHtml(d.title);
-                    const ings=(d.ingredients||[]).map(i=>`<li style="margin:3px 0">${escapeHtml(i)}</li>`).join('');
-                    const steps=(d.instructions||[]).map(s=>`<li style="margin:6px 0">${escapeHtml(s)}</li>`).join('');
+                    const ings=secLis(d.ingredients,d.ingredient_titles,escapeHtml,'margin:3px 0');
+                    const steps=secLis(d.instructions,d.instruction_titles,escapeHtml,'margin:6px 0');
                     const w=printWin();
                     w.document.write(`<!DOCTYPE html><html><head><title>${title}</title><style>body{font-family:Georgia,serif;max-width:680px;margin:40px auto;color:#111;line-height:1.6}h1{font-size:26px}h2{font-size:17px;margin:24px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px}ul,ol{padding-left:20px}li{font-size:15px}.no-ings{color:#888;font-style:italic}@media print{a{color:#111!important;text-decoration:none}}</style></head><body><h1>${title}</h1><h2>Ingredients</h2>${ings?`<ul>${ings}</ul>`:'<p class="no-ings">See original recipe link.</p>'}${steps?`<h2>Instructions</h2><ol>${steps}</ol>`:''}<script>window.print();<\/script></body></html>`);
                     w.document.close();
@@ -2503,6 +2503,8 @@ const RecipeSearchPage=({hid})=>{
 // Reads a recipe from any link — including pages Mealie's own importer can't
 // (no recipe data, e.g. Wix/Squarespace blogs) — shows an editable preview,
 // then creates it in Mealie and adds it to the planner catalog.
+const stepsToText=ss=>{const out=[];(ss||[]).forEach(s=>{const o=typeof s==='string'?{title:'',text:s}:s;if(o.title){if(out.length)out.push('');out.push(`## ${o.title}`);}out.push(o.text);});return out.join('\n');};
+const textToSteps=t=>{const out=[];let title='';t.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{if(l.startsWith('##')){title=l.replace(/^#+\s*/,'');return;}out.push({title,text:l.replace(/^(\d+[.)]|[-•*])\s+/,'')});title='';});return out;};
 const groupsToText=gs=>(gs||[]).map(g=>(g.title?`## ${g.title}\n`:'')+g.items.join('\n')).join('\n\n');
 const textToGroups=t=>{
   const gs=[{title:'',items:[]}];
@@ -2512,6 +2514,7 @@ const textToGroups=t=>{
   });
   return gs.filter(g=>g.items.length);
 };
+const secLis=(arr,titles,esc,liStyle)=>(arr||[]).map((s,i)=>{const t=(titles||{})[i];return (t?`<li style="display:block;list-style:none;font-weight:700;margin:12px 0 4px -1.2em">${esc(t)}</li>`:'')+`<li${liStyle?` style="${liStyle}"`:''}>${esc(s)}</li>`;}).join('');
 const ImportPage=()=>{
   const [url,setUrl]=useState('');
   const [busy,setBusy]=useState(null);           // 'read' | 'save'
@@ -2526,7 +2529,7 @@ const ImportPage=()=>{
     setBusy('read');setErr('');setR(null);setSaved(null);
     try{
       const d=await post('/import/preview',{url:url.trim(),use_ai:true});
-      setR(d);setIngText(groupsToText(d.ingredient_groups));setStepText((d.instructions||[]).join('\n'));
+      setR(d);setIngText(groupsToText(d.ingredient_groups));setStepText(stepsToText(d.instructions));
     }catch(e){setErr(e.message);}
     finally{setBusy(null);}
   };
@@ -2537,7 +2540,7 @@ const ImportPage=()=>{
         source_url:r.source_url,name:r.name||'',description:r.description||'',image:r.image||null,
         servings:r.servings||'',prep_minutes:r.prep_minutes||null,cook_minutes:r.cook_minutes||null,
         total_minutes:r.total_minutes||null,ingredient_groups:textToGroups(ingText),
-        instructions:stepText.split('\n').map(x=>x.trim()).filter(Boolean)});
+        instructions:textToSteps(stepText)});
       setSaved(res);
       toast(res.replaced?'Replaced the Mealie recipe with this version':res.already_existed?'Already in Mealie — linked it to the planner':'Saved to Mealie','success');
     }catch(e){setErr(e.message);}
@@ -2545,7 +2548,7 @@ const ImportPage=()=>{
   };
   const set=(k,v)=>setR(x=>({...x,[k]:v}));
   const nIng=textToGroups(ingText).reduce((a,g)=>a+g.items.length,0);
-  const nSteps=stepText.split('\n').filter(x=>x.trim()).length;
+  const nSteps=textToSteps(stepText).length;
   return(
     <div>
       <div className="page-header"><h1 className="page-title">📥 Import Recipe</h1>
@@ -2579,7 +2582,7 @@ const ImportPage=()=>{
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(320px,1fr))',gap:16,marginTop:16}}>
           <div><label>Ingredients ({nIng}) — one per line; <code>## Title</code> starts a group</label>
             <textarea value={ingText} onChange={e=>setIngText(e.target.value)} rows={16} style={{width:'100%',fontSize:13,fontFamily:'inherit'}}/></div>
-          <div><label>Steps ({nSteps}) — one per line</label>
+          <div><label>Steps ({nSteps}) — one per line; <code>## Title</code> labels the next step</label>
             <textarea value={stepText} onChange={e=>setStepText(e.target.value)} rows={16} style={{width:'100%',fontSize:13,fontFamily:'inherit'}}/></div>
         </div>
         <div style={{display:'flex',gap:10,marginTop:14,alignItems:'center',flexWrap:'wrap'}}>

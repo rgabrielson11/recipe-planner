@@ -195,27 +195,45 @@ def get_print_data(recipe_id: str, scale: float = 1.0, db: Session = Depends(get
         try:
             detail = mealie_client.get_recipe(recipe.mealie_slug)
             # Prefer Mealie's ingredient list (has quantities + units) if richer
-            mealie_ings = [
-                " ".join(filter(None, [
+            # Section titles ("For the sauce") are returned as {index: title}
+            mealie_ings, ing_titles, pending = [], {}, ""
+            for i in (detail.get("recipeIngredient") or []):
+                if not isinstance(i, dict):
+                    continue
+                line = " ".join(filter(None, [
                     str(i.get("quantity", "") or "").strip(),
                     (i.get("unit") or {}).get("name", ""),
                     (i.get("food")  or {}).get("name", "") or i.get("note", ""),
                 ])).strip()
-                for i in (detail.get("recipeIngredient") or [])
-                if isinstance(i, dict)
-            ]
+                t = (i.get("title") or "").strip().rstrip(":")
+                pending = t or pending
+                if not line:
+                    continue
+                if pending:
+                    ing_titles[len(mealie_ings)] = pending
+                    pending = ""
+                mealie_ings.append(line)
             if mealie_ings:
-                data["ingredients"] = [i for i in mealie_ings if i]
+                data["ingredients"] = mealie_ings
+                data["ingredient_titles"] = ing_titles
             mealie_servings = str(detail.get("recipeServings") or detail.get("recipeYield") or "").strip()
             if mealie_servings:
                 data["servings"] = mealie_servings
 
             # Instructions
-            data["instructions"] = [
-                step.get("text", "")
-                for step in (detail.get("recipeInstructions") or [])
-                if isinstance(step, dict) and step.get("text", "").strip()
-            ]
+            steps, step_titles, pending = [], {}, ""
+            for step in (detail.get("recipeInstructions") or []):
+                if not isinstance(step, dict):
+                    continue
+                pending = (step.get("title") or "").strip().rstrip(":") or pending
+                if not (step.get("text") or "").strip():
+                    continue
+                if pending:
+                    step_titles[len(steps)] = pending
+                    pending = ""
+                steps.append(step["text"])
+            data["instructions"] = steps
+            data["instruction_titles"] = step_titles
         except Exception:
             pass   # Mealie unavailable — fall back to scraped data only
 

@@ -127,20 +127,83 @@ def _walk(o):
                 yield from _walk(o[k])
 
 
-def _instr_list(v) -> list[str]:
-    out: list[str] = []
+def _step(text, title="") -> dict:
+    return {"title": _clean(title).rstrip(":").strip(), "text": _clean(text)}
+
+
+def norm_steps(v) -> list[dict]:
+    """Steps as [{"title", "text"}]. Accepts plain strings too; a title with no
+    text is carried onto the next step (it is a section heading)."""
+    out, pending = [], ""
+    for s in v or []:
+        if isinstance(s, str):
+            t, x = "", s
+        elif isinstance(s, dict):
+            t, x = s.get("title") or "", s.get("text") or ""
+        else:
+            continue
+        st = _step(x, t)
+        if not st["text"]:
+            pending = st["title"] or pending
+            continue
+        if pending and not st["title"]:
+            st["title"] = pending
+        pending = ""
+        out.append(st)
+    return out
+
+
+INLINE_TITLE = re.compile(r"^([A-Z][^:.!?]{1,45}):\s+(\S.*)$", re.S)
+NOTE_TITLE = re.compile(r"^(tips?|notes?|hint|cook('|’)s note|optional)$", re.I)
+STEP_NUM = re.compile(r"^(step\s*)?\d+$", re.I)
+OUTRO = re.compile(r"^(every bite|i hope|hope you|let me know|happy (cooking|baking|eating)|xo|"
+                   r"bon app[eé]tit|you('|’)ll love|enjoy (your|this|every)|this (recipe|dish|meal) is)", re.I)
+
+
+def tidy_steps(v) -> list[dict]:
+    """Split "Make the sauce: In a jar…" into title + text, fold "Tip:" notes into
+    the step before, and drop a closing sign-off that isn't a step."""
+    out: list[dict] = []
+    for st in norm_steps(v):
+        title, text = st["title"], st["text"]
+        if not title:
+            m = INLINE_TITLE.match(text)
+            if m and len(m.group(1).split()) <= 6:
+                title, text = m.group(1).strip(), m.group(2).strip()
+        if STEP_NUM.match(title):
+            title = ""
+        if NOTE_TITLE.match(title) and out:
+            out[-1]["text"] += f" ({title.capitalize()}: {text})"
+            continue
+        out.append({"title": title, "text": text})
+    while len(out) > 1 and not out[-1]["title"] and OUTRO.match(out[-1]["text"]):
+        out.pop()
+    return out
+
+
+def step_texts(steps) -> list[str]:
+    return [s["text"] for s in norm_steps(steps)]
+
+
+def _instr_list(v) -> list[dict]:
+    out: list[dict] = []
     if isinstance(v, str):
         parts = re.split(r"\n+|(?<=\.)\s{2,}", v)
-        out += [_clean(p) for p in parts if _clean(p)]
+        out += [_step(p) for p in parts if _clean(p)]
     elif isinstance(v, list):
         for x in v:
             out += _instr_list(x)
     elif isinstance(v, dict):
         if v.get("itemListElement"):
-            out += _instr_list(v["itemListElement"])
+            sub = _instr_list(v["itemListElement"])
+            t = v.get("@type")
+            if "HowToSection" in (t if isinstance(t, list) else [t]) and sub and v.get("name") \
+                    and not sub[0]["title"]:
+                sub[0]["title"] = _clean(v["name"]).rstrip(":")
+            out += sub
         elif v.get("text") or v.get("name"):
-            out.append(_clean(v.get("text") or v.get("name")))
-    return [s for s in out if s]
+            out.append(_step(v.get("text") or v.get("name")))
+    return [s for s in out if s["text"]]
 
 
 def from_jsonld(soup: BeautifulSoup) -> Optional[dict]:
@@ -203,7 +266,7 @@ def from_recipe_scrapers(html: str, url: str) -> Optional[dict]:
         ings = [_clean(i) for i in (g("ingredients") or []) if _clean(i)]
         gl = [{"title": "", "items": ings}] if ings else []
     r["ingredient_groups"] = gl
-    r["instructions"] = [_clean(x) for x in (g("instructions_list") or []) if _clean(x)]
+    r["instructions"] = norm_steps(g("instructions_list") or [])
     r["method"] = "recipe-scrapers library"
     return r
 
@@ -279,7 +342,7 @@ def from_layout(soup: BeautifulSoup, text_for_meta: str) -> Optional[dict]:
         i += 1
     groups = [g for g in groups if g["items"]]
 
-    steps: list[str] = []
+    steps: list[dict] = []
     i_step = next((j for j in range(i, len(blocks)) if is_head(blocks[j][0]) and STEP_HEAD.match(blocks[j][2])), None)
     if i_step is not None:
         label = None
@@ -290,14 +353,14 @@ def from_layout(soup: BeautifulSoup, text_for_meta: str) -> Optional[dict]:
                 break
             if is_head(k):
                 if label:                         # label with no paragraph → its own step
-                    steps.append(label)
+                    steps.append(_step(label))
                 label = t.rstrip(":")
                 continue
             step = re.sub(r"^(step\s*)?\d+[.):]\s*", "", t, flags=re.I)
-            steps.append(f"{label}: {step}" if label else step)
+            steps.append(_step(step, label or ""))
             label = None
         if label:
-            steps.append(label)
+            steps.append(_step(label))
 
     r = _empty()
     r["ingredient_groups"] = groups
@@ -355,7 +418,10 @@ def from_llm(text: str) -> Optional[dict]:
         "Extract the recipe from this web page text. Copy ingredient lines and steps "
         "as written; do not invent anything. Return ONLY JSON: "
         '{"name": str, "servings": str, "prep_minutes": int|null, "cook_minutes": int|null, '
-        '"ingredient_groups": [{"title": str, "items": [str]}], "instructions": [str]}\n\n'
+        '"ingredient_groups": [{"title": str, "items": [str]}], '
+        '"instructions": [{"title": str, "text": str}]}\n'
+        "Use a group title or step title only where the page shows a heading or "
+        "label for it (e.g. \"For the sauce\", \"Make the sauce\"); otherwise \"\".\n\n"
         "PAGE TEXT:\n" + excerpt)
     # Writing out a whole recipe takes far longer than the shopping-list clean-up,
     # so this interactive import gets its own, longer limit.
@@ -377,7 +443,7 @@ def from_llm(text: str) -> Optional[dict]:
         if items:
             gl.append({"title": _clean(g.get("title")).rstrip(":"), "items": items})
     r["ingredient_groups"] = gl
-    r["instructions"] = [_clean(x) for x in (d.get("instructions") or []) if _clean(x)]
+    r["instructions"] = norm_steps(d.get("instructions") or [])
     r["method"] = "local AI (Ollama) reading the page"
     return r
 
@@ -415,6 +481,7 @@ def parse_html(html: str, url: str, use_llm: bool = True) -> dict:
         raise RecipeImportError(
             "Couldn't find a recipe on that page (tried: " + ", ".join(tried) + ").")
 
+    result["instructions"] = tidy_steps(result["instructions"])
     meta = page_meta(soup, text)
     for k, v in meta.items():
         if not result.get(k):
@@ -458,7 +525,7 @@ def to_schema_org(r: dict) -> dict:
         "description": r.get("description") or "",
         "recipeYield": r.get("yield") or "",
         "recipeIngredient": ings,
-        "recipeInstructions": [{"@type": "HowToStep", "text": s} for s in r.get("instructions", [])],
+        "recipeInstructions": [{"@type": "HowToStep", "text": s} for s in step_texts(r.get("instructions"))],
         "url": r.get("source_url"),
     }
     if r.get("image"):
@@ -508,6 +575,13 @@ def save_to_mealie(r: dict) -> tuple[str, bool]:
                     ing[idx]["title"] = g["title"]
                     changed = True
                 idx += len(g["items"])
+        steps = norm_steps(r.get("instructions"))
+        if any(s["title"] for s in steps):
+            import uuid
+            detail["recipeInstructions"] = [
+                {"id": str(uuid.uuid4()), "title": s["title"], "text": s["text"], "ingredientReferences": []}
+                for s in steps]
+            changed = True
         if url and not detail.get("orgURL"):
             detail["orgURL"] = url
             changed = True
@@ -547,9 +621,11 @@ def replace_in_mealie(slug: str, r: dict) -> None:
                          "quantity": 0, "unit": None, "food": None,
                          "referenceId": str(uuid.uuid4())})
     detail["recipeIngredient"] = ings
-    detail["recipeInstructions"] = [{"id": str(uuid.uuid4()), "title": "", "text": s, "ingredientReferences": []}
-                                    for s in r.get("instructions", [])]
-    detail["name"] = r.get("name") or detail.get("name")
+    detail["recipeInstructions"] = [{"id": str(uuid.uuid4()), "title": s["title"], "text": s["text"],
+                                     "ingredientReferences": []}
+                                    for s in norm_steps(r.get("instructions"))]
+    old_name = detail.get("name")
+    detail["name"] = r.get("name") or old_name
     if r.get("yield"):
         detail["recipeYield"] = r["yield"]
     if r.get("description"):
@@ -560,9 +636,22 @@ def replace_in_mealie(slug: str, r: dict) -> None:
             detail[key] = v
     if r.get("source_url"):
         detail["orgURL"] = r["source_url"]
+    def _patch():
+        resp = requests.patch(f"{mc.MEALIE_BASE_URL}/api/recipes/{slug}", headers=mc._headers(),
+                              json=detail, timeout=30)
+        resp.raise_for_status()
     try:
-        requests.patch(f"{mc.MEALIE_BASE_URL}/api/recipes/{slug}", headers=mc._headers(),
-                       json=detail, timeout=30).raise_for_status()
+        try:
+            _patch()
+        except requests.HTTPError as e:
+            # Mealie rebuilds the slug from the name; renaming a duplicate
+            # ("… (1)") to the plain name collides with the original. Keep its name.
+            if "already exists" in (getattr(e.response, "text", "") or "") and old_name \
+                    and detail["name"] != old_name:
+                detail["name"] = old_name
+                _patch()
+            else:
+                raise
     except requests.RequestException as e:
         body = getattr(getattr(e, "response", None), "text", "")[:200]
         raise RecipeImportError(f"Mealie rejected the update: {e} {body}") from e
@@ -583,7 +672,7 @@ def to_planner_detail(r: dict) -> dict:
         "name": r.get("name"),
         "description": r.get("description") or "",
         "recipeIngredient": [{"note": i} for g in r.get("ingredient_groups", []) for i in g["items"]],
-        "recipeInstructions": [{"text": s} for s in r.get("instructions", [])],
+        "recipeInstructions": [{"text": s} for s in step_texts(r.get("instructions"))],
         "totalTime": _pt(r.get("total_minutes")),
         "recipeServings": r.get("yield") or None,
         "nutrition": {},
