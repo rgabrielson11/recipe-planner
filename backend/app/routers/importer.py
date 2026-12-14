@@ -104,7 +104,7 @@ def save(payload: SaveIn, db: Session = Depends(get_db)):
     if row is None:
         row = models.Recipe(source_url=url, title=r["name"], mealie_slug=slug)
         db.add(row)
-    elif not row.mealie_slug:
+    elif row.mealie_slug != slug:           # also fixes a link to a deleted Mealie copy
         row.mealie_slug = slug
     from app.recipe_discovery import _update_row_from_detail
     _update_row_from_detail(row, ri.to_planner_detail(r))

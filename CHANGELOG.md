@@ -1,5 +1,13 @@
 # Recipe Planner — Changelog
 
+## Patch 160: import re-links planner entries to the new Mealie copy
+
+Saving an import that matched an existing planner entry by its link kept the
+entry's old Mealie slug, so after deleting a recipe in Mealie and importing it
+again the planner pointed at the deleted copy. It now updates the slug.
+
+---
+
 ## Patch 159: recipe import keeps step and ingredient sections
 
 The importer now keeps a recipe's structure instead of flattening it:
