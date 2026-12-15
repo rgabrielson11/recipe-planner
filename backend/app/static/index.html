@@ -624,6 +624,21 @@ const PlannerPage=({hid})=>{
 
   // Send the shopping list (plus any items added from the pantry check) to the
   // Mealie shopping list chosen in Settings → Preferences (default "Groceries").
+  // Remove a meal from this week's plan (planner + Mealie meal plan).
+  const removeFromWeek=async r=>{
+    const locked=(weekLocked||[]).some(x=>x.recipe_id===r.recipe_id);
+    if(locked&&!confirm(`Remove "${r.title}" from the week of ${fmt(week)}?`))return;
+    try{
+      if(locked)await del(`/meal-plan/selections/${r.recipe_id}?household_id=${hid}&week_start_date=${week}`);
+      setWeekLocked(l=>(l||[]).filter(x=>x.recipe_id!==r.recipe_id));
+      setWeekSelections(ws=>(ws||[]).filter(x=>x.recipe_id!==r.recipe_id));
+      setConf(c=>c.filter(id=>id!==r.recipe_id));
+      setServingOverrides(o=>{const n={...o};delete n[r.recipe_id];return n;});
+      setSL(null);
+      toast(`${r.title} removed from the week`);
+    }catch(e){toast(e.message,'error');}
+  };
+
   const pushShopping=async()=>{
     setPushingShop(true);
     try{
@@ -819,10 +834,11 @@ const PlannerPage=({hid})=>{
                   {r.total_time_minutes&&<span>⏱ {r.total_time_minutes}m</span>}
                   <span>🍽 {r.servings_override||numPeople} servings</span>
                 </div>
+                <button className="btn-secondary btn-sm" style={{color:'#dc2626'}} onClick={()=>removeFromWeek(r)}>✕ Remove</button>
               </div>
             ))}
             <p style={{fontSize:12,color:'var(--gray)',margin:'10px 0 0'}}>
-              These stay selected. Continue to add more, or jump straight to Confirm / Shopping List.
+              These stay selected. Continue to add more, jump straight to Confirm / Shopping List, or ✕ Remove one.
             </p>
           </div>
         )}
@@ -1009,6 +1025,7 @@ const PlannerPage=({hid})=>{
                       </span>
                     )}
                     {scale===1&&<span style={{fontSize:12,color:'var(--gray)'}}>×1 (as written)</span>}
+                    <button className="btn-secondary btn-sm" style={{color:'#dc2626'}} onClick={()=>removeFromWeek(r)}>✕ Remove</button>
                   </div>
                 )}
                 {importResults&&(

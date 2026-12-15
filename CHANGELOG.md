@@ -1,5 +1,16 @@
 # Recipe Planner — Changelog
 
+## Patch 161: remove a meal from the week
+
+- **Planner → Select Week**: each locked-in meal has **✕ Remove** (asks
+  first). **Confirm** step: each meal has **✕ Remove** too; a meal that was
+  only picked this session is just deselected, a saved one is removed.
+- Removing a meal (here or Past Meals' "Didn't make") now also deletes its
+  entry from **Mealie's meal plan** for that week, not just the planner's.
+- The shopping list is cleared so it's rebuilt without the removed meal.
+
+---
+
 ## Patch 160: import re-links planner entries to the new Mealie copy
 
 Saving an import that matched an existing planner entry by its link kept the

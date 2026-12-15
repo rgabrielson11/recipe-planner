@@ -1083,8 +1083,18 @@ def didnt_make(recipe_id: str, household_id: str, week_start_date: str, db: Sess
     ).delete(synchronize_session=False)
 
     db.commit()
-    log.info("Didn't make: removed recipe %s for household %s week %s", recipe_id, household_id, week)
-    return {"removed": recipe_id, "selections": deleted_sel, "entries": deleted_entry}
+    mealie_removed = 0
+    rec = db.get(models.Recipe, recipe_id)
+    if rec and rec.mealie_slug:
+        try:
+            from app import mealie_client as _mc
+            mealie_removed = _mc.remove_from_mealie_meal_plan(rec.mealie_slug, str(week))
+        except Exception as e:
+            log.warning("Removing %s from Mealie meal plan failed: %s", rec.mealie_slug, e)
+    log.info("Removed recipe %s from plan for household %s week %s (Mealie entries: %d)",
+             recipe_id, household_id, week, mealie_removed)
+    return {"removed": recipe_id, "selections": deleted_sel, "entries": deleted_entry,
+            "mealie_entries": mealie_removed}
 
 
 class PushShoppingListRequest(BaseModel):

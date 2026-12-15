@@ -474,6 +474,35 @@ def add_to_mealie_meal_plan(slug: str, date_str: str, entry_type: str = "dinner"
         log.warning("add_to_mealie_meal_plan failed for slug=%s: %s", slug, e)
 
 
+def remove_from_mealie_meal_plan(slug: str, week_start: str) -> int:
+    """Delete Mealie meal-plan entries for this recipe in the week starting
+    week_start (YYYY-MM-DD). Best-effort; returns how many were deleted."""
+    from datetime import date as _d, timedelta as _td
+    _check_configured()
+    try:
+        recipe_id = get_recipe(slug).get("id")
+    except Exception as e:
+        log.info("remove_from_mealie_meal_plan: %s not in Mealie (%s)", slug, e)
+        return 0
+    start = _d.fromisoformat(week_start)
+    r = requests.get(f"{MEALIE_BASE_URL}/api/households/mealplans", headers=_headers(),
+                     params={"start_date": str(start), "end_date": str(start + _td(days=6)), "perPage": -1},
+                     timeout=_TIMEOUT)
+    r.raise_for_status()
+    n = 0
+    for e in r.json().get("items", []):
+        if recipe_id and (e.get("recipeId") == recipe_id or e.get("recipe_id") == recipe_id):
+            d = requests.delete(f"{MEALIE_BASE_URL}/api/households/mealplans/{e['id']}",
+                                headers=_headers(), timeout=_TIMEOUT)
+            if d.ok:
+                n += 1
+            else:
+                log.warning("Meal plan delete failed for %s: %s %s", slug, d.status_code, d.text[:200])
+    if n:
+        log.info("Removed '%s' from Mealie meal plan for week %s (%d entr%s)", slug, week_start, n, "y" if n == 1 else "ies")
+    return n
+
+
 def patch_recipe_ingredients(slug: str, ingredient_strings: list[str], base_servings: Optional[float] = None) -> None:
     """
     Re-parse our scraped ingredient strings and update the Mealie recipe's
