@@ -225,6 +225,10 @@ class WeeklySelectionCreate(BaseModel):
     week_start_date: date
     recipe_ids: list[str]
     servings_overrides: dict[str, int] = {}  # recipe_id → serving count override
+    # The week's saved recipe IDs as this page last loaded them.  When given,
+    # the save is refused (409) if the week changed since — e.g. a meal was
+    # removed on another device — so a stale page can't put it back.
+    expected_recipe_ids: Optional[list[str]] = None
 
 
 class WeeklySelectionOut(BaseModel):

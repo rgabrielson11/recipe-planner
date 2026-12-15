@@ -1,5 +1,24 @@
 # Recipe Planner — Changelog
 
+## Patch 162: a stale page can't undo changes made on another device
+
+### Bug
+Confirm saves the week as exactly the list on the page. A planner left open
+on a second device still had a meal that was removed elsewhere, so confirming
+there put the removed meal back (and back on Mealie's meal plan).
+
+### Fix
+- Confirm now sends the week as the page last loaded it
+  (`expected_recipe_ids`). If the saved week changed since, the server saves
+  nothing and returns **409** with the current list.
+- The page then reloads the week, keeps any meals picked on it this session,
+  drops meals removed elsewhere, and asks you to check and confirm again.
+- After a successful confirm the page refreshes its copy of the week, so a
+  second confirm from the same page isn't refused.
+- Clients that don't send `expected_recipe_ids` keep the old behavior.
+
+---
+
 ## Patch 161: remove a meal from the week
 
 - **Planner → Select Week**: each locked-in meal has **✕ Remove** (asks

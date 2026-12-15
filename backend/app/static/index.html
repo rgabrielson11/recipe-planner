@@ -127,9 +127,10 @@ const API = async (method,path,body)=>{
   const r=await fetch(`/api${path}`,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   if(!r.ok){
     const e=await r.json().catch(()=>({detail:r.statusText}));
-    const msg=e.detail||r.statusText;
-    logError(msg,`${method} /api${path}`);
-    throw new Error(msg);
+    const msg=(typeof e.detail==='string'?e.detail:e.detail?.message)||r.statusText;
+    if(r.status!==409)logError(msg,`${method} /api${path}`);
+    const err=new Error(msg);err.status=r.status;err.detail=e.detail;
+    throw err;
   }
   if(r.status===204)return null; return r.json();
 };
@@ -751,9 +752,29 @@ const PlannerPage=({hid})=>{
     if(!confirmed.length){toast('Select at least one meal','warning');return;}
     setLoading(true);
     try{
-      const r=await post('/meal-plan/selections',{household_id:hid,week_start_date:week,recipe_ids:confirmed,servings_overrides:servingOverrides});
+      // expected_recipe_ids = the week as this page last loaded it; the server
+      // refuses the save (409) if another device changed the week since.
+      const expected=weekLocked?weekLocked.map(x=>x.recipe_id):undefined;
+      const r=await post('/meal-plan/selections',{household_id:hid,week_start_date:week,recipe_ids:confirmed,servings_overrides:servingOverrides,expected_recipe_ids:expected});
       setImportResults(r.mealie_imports||[]);toast(`${confirmed.length} meals confirmed — importing to Mealie in background`);setStep(3);
-    }catch(e){toast(e.message,'error');}
+      get(`/meal-plan/selections?household_id=${hid}&week_start_date=${week}`).then(rows=>setWeekLocked(rows||[])).catch(()=>{});
+    }catch(e){
+      if(e.status===409){
+        // Week changed elsewhere: reload it, keep only the meals picked on this
+        // page this session, and let the user review before confirming again.
+        const oldBase=new Set((weekLocked||[]).map(x=>x.recipe_id));
+        const added=confirmed.filter(id=>!oldBase.has(id));
+        try{
+          const rows=await get(`/meal-plan/selections?household_id=${hid}&week_start_date=${week}`)||[];
+          const ids=rows.map(x=>x.recipe_id);
+          const keep=new Set([...ids,...added]);
+          setWeekLocked(rows);
+          setConf([...keep]);
+          setSug(s=>s.filter(x=>!x._pre_selected||keep.has(x.recipe_id)));
+        }catch(_){}
+        toast(e.message,'warning');
+      }else toast(e.message,'error');
+    }
     finally{setLoading(false);}
   };
 

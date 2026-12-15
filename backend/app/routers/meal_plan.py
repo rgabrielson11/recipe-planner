@@ -351,7 +351,35 @@ def confirm_selections(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """Confirm step: the week's selections become exactly this list."""
+    """Confirm step: the week's selections become exactly this list.
+
+    If the page sends expected_recipe_ids (the week as it last loaded it) and
+    the saved week no longer matches — another device added or removed a meal
+    meanwhile — nothing is saved and 409 is returned with the current list, so
+    a stale page can't undo a change made elsewhere.
+    """
+    if payload.expected_recipe_ids is not None:
+        current = {
+            s.recipe_id for s in db.query(models.WeeklySelection).filter(
+                models.WeeklySelection.household_id == payload.household_id,
+                models.WeeklySelection.week_start_date == payload.week_start_date,
+            ).all()
+        }
+        if current != set(payload.expected_recipe_ids):
+            log.info(
+                "Selections save refused for %s week %s: page expected %d meal(s), "
+                "week now has %d (changed elsewhere)",
+                payload.household_id, payload.week_start_date,
+                len(set(payload.expected_recipe_ids)), len(current),
+            )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "This week's meals were changed on another device. "
+                               "The plan has been reloaded — check it and confirm again.",
+                    "current_recipe_ids": sorted(current),
+                },
+            )
     return _save_selections(payload, background_tasks, db, replace=True)
 
 
